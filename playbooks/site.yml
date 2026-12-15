@@ -1,0 +1,19 @@
+---
+- name: Check the two Contabo addresses before connecting
+  hosts: localhost
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [always]
+  tasks:
+    - name: Require two distinct IPv4 addresses
+      vars:
+        addresses: "{{ groups['k3s_cluster'] | map('extract', hostvars, 'ansible_host') | list }}"
+      ansible.builtin.assert:
+        that:
+          - groups['server'] | length == 1
+          - groups['agent'] | length == 1
+          - addresses | ansible.utils.ipv4('address') | unique | length == 2
+        fail_msg: Set one server and one worker with distinct public IPv4 addresses in inventories/cluster/hosts.yml.
+
+- name: Deploy K3s
+  ansible.builtin.import_playbook: k3s.orchestration.site

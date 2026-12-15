@@ -1,0 +1,4 @@
+---
+agent_config_yaml: |
+  node-name: "{{ inventory_hostname }}"
+  node-external-ip: "{{ ansible_host }}"

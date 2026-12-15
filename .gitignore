@@ -1,0 +1,30 @@
+# Python environment and cache
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Ansible collections, caches, and run output
+.ansible/
+*.retry
+*.log
+*-artifact*.json
+
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+.vault_password
+.vault_pass
+vault-password*
+*.pem
+*.key
+kubeconfig
+kubeconfig.*
+!.kubeconfig.example
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+*~

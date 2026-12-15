@@ -1,0 +1,14 @@
+---
+k3s_server_config_mode: "0600"
+cluster_context: contabo-k3s
+user_kubectl: false
+
+# Prefer the worker for applications, with spare capacity on the server.
+server_config_yaml: |
+  node-name: "{{ inventory_hostname }}"
+  node-external-ip: "{{ ansible_host }}"
+  flannel-backend: wireguard-native
+  flannel-external-ip: true
+  secrets-encryption: true
+  node-taint:
+    - "node-role.kubernetes.io/control-plane=true:PreferNoSchedule"

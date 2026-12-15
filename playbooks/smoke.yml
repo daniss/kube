@@ -1,0 +1,7 @@
+---
+- name: Verify the local Ansible setup
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check Ansible connectivity
+      ansible.builtin.ping:

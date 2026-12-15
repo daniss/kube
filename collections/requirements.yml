@@ -1,0 +1,5 @@
+---
+collections:
+  - name: https://github.com/k3s-io/k3s-ansible.git
+    type: git
+    version: 35b8e149906f6c6aff503c51c9d18eeaba629591
