@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars and replace the values with your own.
+admin_cidr               = "198.51.100.10/32"
+control_plane_instance_id = 1234567
+worker_instance_id        = 7654321
