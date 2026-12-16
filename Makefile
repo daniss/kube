@@ -2,7 +2,7 @@ PYTHON ?= python3
 VENV := $(CURDIR)/.venv
 export PATH := $(VENV)/bin:$(PATH)
 
-.PHONY: setup verify inventory ping deploy
+.PHONY: setup verify inventory ping deploy bootstrap
 
 setup:
 	$(PYTHON) -m venv $(VENV)
@@ -24,3 +24,6 @@ ping:
 
 deploy:
 	ansible-navigator run playbooks/site.yml
+
+bootstrap:
+	ansible-playbook playbooks/argocd.yml

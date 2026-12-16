@@ -17,3 +17,6 @@
 
 - name: Deploy K3s
   ansible.builtin.import_playbook: k3s.orchestration.site
+
+- name: Bootstrap Argo CD
+  ansible.builtin.import_playbook: argocd.yml

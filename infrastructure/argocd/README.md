@@ -1,0 +1,33 @@
+# Access the UI
+
+```bash
+kubectl -n argocd port-forward service/argocd-server 8080:443
+```
+
+Open https://localhost:8080. The initial server certificate is self-signed, so your browser will show a certificate warning. The initial username is `admin`. Retrieve its generated password without storing it in Git:
+
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Change the initial password after signing in. The initial password Secret remains until removed. Keep the admin password and repository credentials out of Git.
+
+## Connect a repository
+
+The live installation connects to the private `daniss/cluster-gitops` repository with a read-only deploy key. Restore the repository credential separately after reinstalling Argo CD. Protect repository credentials as Kubernetes Secrets and do not commit unencrypted keys.
+
+The installation is not highly available. Kubernetes and Argo CD reconciliation depend on the single control plane. The chart is pinned so upgrades are deliberate. Review chart and Argo CD release notes, update the version here and in the installation command, then run the upgrade command.
+
+## Bootstrap GitOps
+
+`make deploy` installs K3s and then runs `playbooks/argocd.yml`. Use `make bootstrap` to run just the Argo CD setup. It requires Helm, kubectl, the `contabo-k3s` kubeconfig context, and the existing read-only deploy key at `~/.ssh/argocd-cluster-gitops`. The path and context can be overridden with Ansible extra variables `argocd_gitops_key_path` and `argocd_kube_context`. The key stays outside Git.
+
+Ansible installs the pinned chart, registers the private repository, and applies [bootstrap-app.yaml](bootstrap-app.yaml). The bootstrap Application tracks [bootstrap/applicationset.yaml](bootstrap/applicationset.yaml) in the public kube repository. The ApplicationSet discovers directories under `apps/` in the private cluster-gitops repository.
+
+Each directory becomes an Application and its name is the default namespace. Applications sync automatically and self-heal, with automatic pruning disabled. Removing an app directory removes its Application but leaves its deployed resources. Repository credentials and private image pull secrets must be restored separately when rebuilding the cluster.
+
+## Test application
+
+The source website and build workflow are in `daniss/test-app`. A push to its main branch builds a private GHCR image tagged with the full commit SHA and updates the GitOps repository using a write-enabled deploy key stored as the `GITOPS_DEPLOY_KEY` GitHub Actions secret. This key can write to the whole GitOps repository. Argo CD uses a separate read-only deploy key.
+
+The deployment pulls the image using the `ghcr-pull` Kubernetes Secret in the `test-app` namespace. The currently installed credential is the GitHub CLI account token and also has broader GitHub permissions. Replace it with a dedicated classic token that has only `read:packages` and access to the package. Do not commit either token or deploy key. If the package-read token expires or is revoked, update the pull Secret before deploying or restarting pods.

@@ -1,0 +1,52 @@
+---
+- name: Install and bootstrap Argo CD
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    argocd_kube_context: contabo-k3s
+    argocd_chart_version: "10.20.12"
+    argocd_gitops_repository: git@github.com:daniss/cluster-gitops.git
+    argocd_gitops_key_path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/argocd-cluster-gitops"
+    argocd_values_file: "{{ playbook_dir }}/../infrastructure/argocd/values.yaml"
+    argocd_bootstrap_file: "{{ playbook_dir }}/../infrastructure/argocd/bootstrap-app.yaml"
+  tasks:
+    - name: Install Argo CD chart
+      kubernetes.core.helm:
+        name: argocd
+        chart_ref: argo-cd
+        chart_repo_url: https://argoproj.github.io/argo-helm
+        chart_version: "{{ argocd_chart_version }}"
+        release_namespace: argocd
+        create_namespace: true
+        context: "{{ argocd_kube_context }}"
+        values_files:
+          - "{{ argocd_values_file }}"
+        wait: true
+        wait_timeout: 10m
+
+    - name: Register private GitOps repository
+      no_log: true
+      kubernetes.core.k8s:
+        context: "{{ argocd_kube_context }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: repo-cluster-gitops
+            namespace: argocd
+            labels:
+              argocd.argoproj.io/secret-type: repository
+          type: Opaque
+          data:
+            type: "{{ 'git' | b64encode }}"
+            url: "{{ argocd_gitops_repository | b64encode }}"
+            sshPrivateKey: "{{ lookup('ansible.builtin.file', argocd_gitops_key_path, rstrip=false) | b64encode }}"
+
+    - name: Bootstrap applications from the kube repository
+      kubernetes.core.k8s:
+        context: "{{ argocd_kube_context }}"
+        state: present
+        src: "{{ argocd_bootstrap_file }}"
