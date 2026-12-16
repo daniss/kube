@@ -24,7 +24,7 @@
         values_files:
           - "{{ argocd_values_file }}"
         wait: true
-        wait_timeout: 10m
+        timeout: 10m
 
     - name: Register private GitOps repository
       no_log: true
