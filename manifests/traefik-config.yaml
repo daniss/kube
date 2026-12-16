@@ -12,6 +12,12 @@ spec:
       kubernetesGateway:
         enabled: true
     gateway:
-      enabled: false
+      enabled: true
+      listeners:
+        web:
+          port: 8000
+          protocol: HTTP
+          namespacePolicy:
+            from: All
     gatewayClass:
-      enabled: false
+      enabled: true

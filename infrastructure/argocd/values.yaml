@@ -1,0 +1,60 @@
+# Values for argo/argo-cd chart 10.20.12.
+# One replica per component suits this single-control-plane cluster.
+global:
+  revisionHistoryLimit: 3
+
+configs:
+  cm:
+    admin.enabled: true
+    timeout.reconciliation: 120s
+    timeout.reconciliation.jitter: 60s
+
+# Local admin login is sufficient until an identity provider is configured.
+dex:
+  enabled: false
+
+# Enable this when notification destinations are configured.
+notifications:
+  enabled: false
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+repoServer:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+applicationSet:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+
+redis:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+
+redisSecretInit:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
