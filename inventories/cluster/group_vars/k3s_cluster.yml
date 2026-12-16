@@ -1,6 +1,6 @@
 ---
-# Set this to the SSH account with sudo access on both VPSs.
-ansible_user: ubuntu
+# SSH account used on both VPSs.
+ansible_user: root
 k3s_version: "v1.37.3+k3s1"
 api_endpoint: "{{ hostvars[groups['server'][0]].ansible_host }}"
 

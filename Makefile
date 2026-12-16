@@ -23,4 +23,4 @@ ping:
 	ansible k3s_cluster -m ansible.builtin.ping
 
 deploy:
-	ansible-navigator run playbooks/site.yml --mode stdout
+	ansible-navigator run playbooks/site.yml

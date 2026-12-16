@@ -3,6 +3,10 @@ k3s_server_config_mode: "0600"
 cluster_context: contabo-k3s
 user_kubectl: false
 
+# K3s applies these manifests on the server during deployment.
+extra_manifests:
+  - "{{ inventory_dir }}/../../manifests/traefik-config.yaml"
+
 # Prefer the worker for applications, with spare capacity on the server.
 server_config_yaml: |
   node-name: "{{ inventory_hostname }}"
