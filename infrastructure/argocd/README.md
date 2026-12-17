@@ -1,10 +1,14 @@
 # Access the UI
 
+With Tailscale connected, open [Argo CD on the control plane](https://vmi3850097.taila01963.ts.net/) or [the worker](https://vmi3850098.taila01963.ts.net/). HTTPS terminates at Tailscale Serve; Traefik forwards HTTP on the cluster network to Argo CD. Keep public inbound ports 80 and 443 closed, because the HTTPRoute is otherwise reachable from the internet. The control-plane and worker links are independent, not an automatic failover address. The Argo CD route catches unmatched paths; more specific routes, such as `/k3s-test`, take priority.
+
+For local troubleshooting, use:
+
 ```bash
-kubectl -n argocd port-forward service/argocd-server 8080:443
+kubectl -n argocd port-forward service/argocd-server 8080:80
 ```
 
-Open https://localhost:8080. The initial server certificate is self-signed, so your browser will show a certificate warning. The initial username is `admin`. Retrieve its generated password without storing it in Git:
+Open http://localhost:8080/. The initial username is `admin`. If the initial password has not been changed and its Secret has not been removed, retrieve it without storing it in Git:
 
 ```bash
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
@@ -22,7 +26,7 @@ The installation is not highly available. Kubernetes and Argo CD reconciliation 
 
 `make deploy` installs K3s and then runs `playbooks/argocd.yml`. Use `make bootstrap` to run just the Argo CD setup. It requires Helm, kubectl, the `contabo-k3s` kubeconfig context, and the existing read-only deploy key at `~/.ssh/argocd-cluster-gitops`. The path and context can be overridden with Ansible extra variables `argocd_gitops_key_path` and `argocd_kube_context`. The key stays outside Git.
 
-Ansible installs the pinned chart, registers the private repository, and applies [bootstrap-app.yaml](bootstrap-app.yaml). The bootstrap Application tracks [bootstrap/applicationset.yaml](bootstrap/applicationset.yaml) in the public kube repository. The ApplicationSet discovers directories under `apps/` in the private cluster-gitops repository.
+Ansible installs the pinned chart, registers the private repository, and applies [httproute.yaml](httproute.yaml) and [bootstrap-app.yaml](bootstrap-app.yaml). The bootstrap Application tracks [bootstrap/applicationset.yaml](bootstrap/applicationset.yaml) in the public kube repository. The ApplicationSet discovers directories under `apps/` in the private cluster-gitops repository.
 
 Each directory becomes an Application and its name is the default namespace. Applications sync automatically and self-heal, with automatic pruning disabled. Removing an app directory removes its Application but leaves its deployed resources. Repository credentials and private image pull secrets must be restored separately when rebuilding the cluster.
 

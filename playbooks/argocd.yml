@@ -45,6 +45,12 @@
             url: "{{ argocd_gitops_repository | b64encode }}"
             sshPrivateKey: "{{ lookup('ansible.builtin.file', argocd_gitops_key_path, rstrip=false) | b64encode }}"
 
+    - name: Expose Argo CD on the shared Gateway
+      kubernetes.core.k8s:
+        context: "{{ argocd_kube_context }}"
+        state: present
+        src: "{{ playbook_dir }}/../infrastructure/argocd/httproute.yaml"
+
     - name: Bootstrap applications from the kube repository
       kubernetes.core.k8s:
         context: "{{ argocd_kube_context }}"

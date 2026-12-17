@@ -11,6 +11,7 @@ extra_manifests:
 server_config_yaml: |
   node-name: "{{ inventory_hostname }}"
   node-external-ip: "{{ ansible_host }}"
+  tls-san: ["{{ ansible_host }}", "{{ tailscale_ip }}"]
   flannel-backend: wireguard-native
   flannel-external-ip: true
   secrets-encryption: true

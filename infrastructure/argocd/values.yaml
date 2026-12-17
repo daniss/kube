@@ -4,6 +4,8 @@ global:
   revisionHistoryLimit: 3
 
 configs:
+  params:
+    server.insecure: "true"
   cm:
     admin.enabled: true
     timeout.reconciliation: 120s

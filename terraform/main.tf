@@ -28,7 +28,7 @@ resource "contabo_firewall" "cluster" {
       protocol   = "tcp"
       action     = "accept"
       status     = "active"
-      dest_ports = concat(["22"], each.value.api_ports)
+      dest_ports = ["22"]
       src_cidr {
         ipv4 = [var.admin_cidr]
       }
@@ -54,15 +54,5 @@ resource "contabo_firewall" "cluster" {
       }
     }
 
-    inbound {
-      protocol   = "tcp"
-      action     = "accept"
-      status     = "active"
-      dest_ports = ["80", "443"]
-      src_cidr {
-        ipv4 = ["0.0.0.0/0"]
-        ipv6 = ["::/0"]
-      }
-    }
   }
 }

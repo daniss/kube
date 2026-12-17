@@ -1,5 +1,5 @@
 variable "admin_cidr" {
-  description = "Public IPv4 CIDR allowed to access SSH and the Kubernetes API."
+  description = "Public IPv4 CIDR allowed to access SSH as a recovery path."
   type        = string
 
   validation {

@@ -15,8 +15,23 @@
           - addresses | ansible.utils.ipv4('address') | unique | length == 2
         fail_msg: Set one server and one worker with distinct public IPv4 addresses in inventories/cluster/hosts.yml.
 
+- name: Provide a placeholder for upstream K3s check mode
+  hosts: k3s_cluster
+  gather_facts: false
+  tasks:
+    - name: Avoid undefined join token when the collection skips token retrieval
+      ansible.builtin.set_fact:
+        token: ansible-check-mode-placeholder
+      when: ansible_check_mode and token is not defined
+
 - name: Deploy K3s
   ansible.builtin.import_playbook: k3s.orchestration.site
 
+- name: Configure private Kubernetes access
+  ansible.builtin.import_playbook: private-kubeconfig.yml
+
 - name: Bootstrap Argo CD
   ansible.builtin.import_playbook: argocd.yml
+
+- name: Install Tailscale
+  ansible.builtin.import_playbook: tailscale.yml

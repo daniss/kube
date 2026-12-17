@@ -4,8 +4,8 @@ Use two fresh Linux VPSs in the same location with distinct public IPv4 addresse
 
 | File | What to configure |
 | --- | --- |
-| [hosts.yml](inventories/cluster/hosts.yml) | Replace both `.invalid` names with public IPv4 addresses. |
-| [k3s_cluster.yml](inventories/cluster/group_vars/k3s_cluster.yml) | Set the SSH user on both machines. The default is `ubuntu`. The K3s release is pinned here. |
+| [hosts.yml](inventories/cluster/hosts.yml) | Public and Tailscale IPv4 addresses for both nodes. |
+| [k3s_cluster.yml](inventories/cluster/group_vars/k3s_cluster.yml) | SSH user on both machines, currently `root`, and the pinned K3s release. |
 | [server.yml](inventories/cluster/group_vars/server.yml) | Control plane, WireGuard, Secret encryption and scheduling preference |
 | [agent.yml](inventories/cluster/group_vars/agent.yml) | Worker name and external address |
 
@@ -17,17 +17,20 @@ Create inbound allow rules in the [Contabo Firewall](https://docs.contabo.com/do
 
 | Destination | Source | Allow | Purpose |
 | --- | --- | --- | --- |
-| Both | Your admin IP | TCP 22 | SSH and Ansible |
-| Server | Worker IP and your admin IP | TCP 6443 | K3s API |
+| Both | Your admin IP | TCP 22 | Optional restricted SSH recovery |
+| Server | Worker IP | TCP 6443 | K3s agent connection |
 | Both | Other VPS IP | UDP 51820 | WireGuard |
 | Both | Other VPS IP | TCP 10250 | Kubelet metrics |
-| Both, only for public websites | Internet | TCP 80 and 443 | Traefik ingress |
+
+Ansible, administrator API access, and web apps use Tailscale. Configure the
+firewall only after testing private access and a recovery path; the repository
+does not apply Contabo firewall changes as part of the Ansible deploy.
 
 Keep UDP 8472 closed. This setup uses IPv4 WireGuard. No etcd ports are needed.
 
 ## Deploy
 
-On the Ansible machine, use Git, Make and Python 3.13 or 3.14 with venv. Verify both SSH host keys and check that your SSH account can run sudo without a password for unattended deployment.
+On the Ansible machine, use Git, Make and Python 3.13 or 3.14 with venv. Verify both SSH host keys. If you change the SSH account from root, ensure it can run sudo without a password for unattended deployment.
 
 ```bash
 make setup
@@ -39,8 +42,16 @@ make deploy
 
 `make verify` checks the local tools and syntax. `make ping` connects to both VPSs. `make deploy` uses Navigator and the [pinned collection](collections/requirements.yml). To use the interactive interface, activate the environment with `source .venv/bin/activate` and run `ansible-navigator run playbooks/site.yml`. Navigator replay files are disabled because task output can include the join token.
 
+The deploy also installs Tailscale on both hosts. See the [Tailscale setup](infrastructure/tailscale/README.md) for device registration and private access. `make tailscale` runs just that part, and `make check` runs the full playbook in Ansible check mode.
+
 On the server, run `sudo k3s kubectl get nodes -o wide` and check that both nodes are Ready. If kubectl is installed on the Ansible machine, the collection can merge credentials into `~/.kube/config`. Check with `kubectl --context contabo-k3s get nodes -o wide`.
 
 ## Backups
 
 Keep encrypted copies of the server's `/var/lib/rancher/k3s/server/db/` and `/var/lib/rancher/k3s/server/token` off the VPS. Both are needed for [SQLite recovery](https://docs.k3s.io/datastore/backup-restore). Back up application volumes separately.
+
+## Traefik and Gateway API
+
+Ansible copies [traefik-config.yaml](manifests/traefik-config.yaml) to the K3s server's manifests directory during deployment. The file configures the bundled Traefik chart to enable its Gateway API provider. The cluster's K3s installation supplies the Gateway API definitions.
+
+Traefik's chart creates the shared GatewayClass and Gateway in the kube-system namespace. HTTPRoutes from any namespace can attach to its HTTP listener. The [test application](examples/test-app.yaml) attaches its route to this Gateway. The example is a snapshot of the application configuration, which is managed in the cluster-gitops repository.

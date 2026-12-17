@@ -2,7 +2,7 @@ PYTHON ?= python3
 VENV := $(CURDIR)/.venv
 export PATH := $(VENV)/bin:$(PATH)
 
-.PHONY: setup verify inventory ping deploy bootstrap
+.PHONY: setup verify inventory ping deploy bootstrap check tailscale
 
 setup:
 	$(PYTHON) -m venv $(VENV)
@@ -27,3 +27,9 @@ deploy:
 
 bootstrap:
 	ansible-playbook playbooks/argocd.yml
+
+tailscale:
+	ansible-playbook playbooks/tailscale.yml
+
+check:
+	ansible-playbook playbooks/site.yml --check

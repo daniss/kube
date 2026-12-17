@@ -28,3 +28,13 @@ kubeconfig.*
 .idea/
 .DS_Store
 *~
+
+# Terraform working files and local state
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+crash.log
+crash.*.log
