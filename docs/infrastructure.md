@@ -128,10 +128,3 @@ On replacement nodes, update both Tailscale IPs and MagicDNS names in inventory.
 A fresh controller and isolated Hermes startup were tested. A full two-VPS
 rebuild has not been tested, and application data and Hermes memory are not
 restored without separate backups.
-
-The TIDAL game is declared in `cluster-gitops/apps/tidal` and its source
-is in `daniss/tidal`. The workflow publishes commit-tagged GHCR images; its
-GitOps image tag is updated by TIDAL GitHub Actions with a dedicated deploy key. Its worker-local PVC
-stores simulation state and the first-run MiMo key. It uses the key for MiMo family strategists, with local fallbacks and
-conservative daily and monthly usage limits. The same volume stores world
-state, history, lineage and experiment branches. No off-node backup is configured.
