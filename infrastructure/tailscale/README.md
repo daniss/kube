@@ -33,9 +33,11 @@ playbook updates the local `contabo-k3s` kubeconfig context to the private API.
 For replacement or fresh VPSs, first allow temporary SSH from your admin IP,
 set their public addresses in inventory, run `ansible-playbook
 playbooks/tailscale.yml -e tailscale_ssh_enabled=false`, and authorize each node.
-Read its new Tailscale IP with `tailscale ip -4`, update both `tailscale_ip`
-inventory values, and confirm connectivity from the Ansible machine before
-running `make deploy`. Keep the control-plane IP current if the device is
+Read each new Tailscale IP with `tailscale ip -4` and its MagicDNS name with
+`tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))'`.
+Update `tailscale_ip` and `tailscale_dns_name` for both nodes in inventory,
+then confirm connectivity from the Ansible machine before running `make deploy`.
+Hermes reconciles its listener, URLs and worker tool wrappers from those values. Keep the control-plane IP current if the device is
 re-enrolled. A new private GitOps repository key must also be registered with
 GitHub before the Argo CD bootstrap can fetch the repository.
 

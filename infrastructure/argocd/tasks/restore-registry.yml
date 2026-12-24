@@ -1,0 +1,54 @@
+---
+- name: Ensure the application namespace exists
+  kubernetes.core.k8s:
+    context: contabo-k3s
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ registry_target_namespace }}"
+  when:
+    - not ansible_check_mode
+    - registry_credentials.stdout | default('') | length > 0
+    - (registry_credentials.stdout | from_json).token | length > 0
+
+- name: Inspect the existing private image-pull Secret
+  kubernetes.core.k8s_info:
+    context: contabo-k3s
+    api_version: v1
+    kind: Secret
+    namespace: "{{ registry_target_namespace }}"
+    name: ghcr-pull
+  register: registry_existing_secret
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - registry_credentials.stdout | default('') | length > 0
+    - (registry_credentials.stdout | from_json).token | length > 0
+
+- name: Restore the private image-pull Secret when missing
+  vars:
+    creds: "{{ registry_credentials.stdout | from_json }}"
+    docker_config:
+      auths:
+        ghcr.io:
+          auth: "{{ (creds.username ~ ':' ~ creds.token) | b64encode }}"
+  kubernetes.core.k8s:
+    context: contabo-k3s
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: ghcr-pull
+        namespace: "{{ registry_target_namespace }}"
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: "{{ docker_config | to_json | b64encode }}"
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - registry_existing_secret.resources | default([]) | length == 0
+    - registry_credentials.stdout | default('') | length > 0
+    - (registry_credentials.stdout | from_json).token | length > 0

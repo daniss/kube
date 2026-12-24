@@ -1,0 +1,52 @@
+---
+- name: Restore private application image-pull credentials
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    registry_environment_file: "{{ playbook_dir }}/../.env"
+  tasks:
+    - name: Check for the controller credential file
+      ansible.builtin.stat:
+        path: "{{ registry_environment_file }}"
+      register: registry_environment
+
+    - name: Read an optional dedicated pull token or the GitHub token
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - |
+            import json, pathlib, re, sys
+            values = {}
+            for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+                match = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)", line)
+                if match:
+                    values[match.group(1).upper()] = match.group(2).strip().strip(chr(34) + chr(39))
+            print(json.dumps({'username': values.get('GHCR_PULL_USERNAME', 'daniss'),
+                              'token': values.get('GHCR_PULL_TOKEN') or values.get('GITHUB_TOKEN', '')}))
+          - "{{ registry_environment_file }}"
+      register: registry_credentials
+      changed_when: false
+      no_log: true
+      when: registry_environment.stat.exists and not ansible_check_mode
+
+    - name: Explain missing registry credentials
+      ansible.builtin.debug:
+        msg: >-
+          No GHCR token was found in the controller .env. If a private application
+          image-pull Secret is missing, restore it separately.
+      when:
+        - not ansible_check_mode
+        - registry_credentials.stdout | default('') | length == 0 or (registry_credentials.stdout | default('{}') | from_json).token | default('') | length == 0
+
+    - name: Restore private image-pull access for configured applications
+      ansible.builtin.include_tasks: ../infrastructure/argocd/tasks/restore-registry.yml
+      loop: "{{ [registry_namespace] if registry_namespace is defined else hostvars[groups['server'][0]].gitops_registry_namespaces }}"
+      loop_control:
+        loop_var: registry_target_namespace
+      when:
+        - not ansible_check_mode
+        - registry_credentials.stdout | default('') | length > 0
+        - (registry_credentials.stdout | from_json).token | length > 0

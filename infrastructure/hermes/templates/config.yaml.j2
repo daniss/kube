@@ -1,0 +1,15 @@
+---
+model:
+  provider: deepseek
+  default: deepseek-flash
+terminal:
+  backend: local
+  cwd: /opt/data/workspace
+webapp:
+  enabled: true
+  host: "{{ hermes_listen_address }}"
+  port: 9120
+  public_url: "{{ hermes_public_url }}"
+dashboard:
+  trusted_proxies:
+    - 10.42.0.0/16

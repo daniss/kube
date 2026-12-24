@@ -1,0 +1,90 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hermes
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes
+  namespace: hermes
+spec:
+  ports:
+    - name: http
+      port: 9120
+      targetPort: 9120
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: hermes-worker
+  namespace: hermes
+  labels:
+    kubernetes.io/service-name: hermes
+addressType: IPv4
+ports:
+  - name: http
+    port: 9120
+    protocol: TCP
+endpoints:
+  - addresses: ["{{ hermes_listen_address }}"]
+    conditions:
+      ready: true
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hermes
+  namespace: hermes
+spec:
+  parentRefs:
+    - name: traefik-gateway
+      namespace: kube-system
+      sectionName: web
+  hostnames:
+    - {{ hostvars[groups['server'][0]].tailscale_dns_name }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /hermes
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Forwarded-Prefix
+                value: /hermes
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: /
+      backendRefs:
+        - name: hermes
+          port: 9120
+
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hermes-canonical
+  namespace: hermes
+spec:
+  hostnames:
+    - {{ hostvars[groups['agent'][0]].tailscale_dns_name }}
+  parentRefs:
+    - name: traefik-gateway
+      namespace: kube-system
+      sectionName: web
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /hermes
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            hostname: {{ hostvars[groups['server'][0]].tailscale_dns_name }}
+            statusCode: 302

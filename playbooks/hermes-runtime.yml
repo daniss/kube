@@ -1,0 +1,247 @@
+---
+# Staged independently until browser routing and administration are verified.
+- name: Configure Hermes runtime on the worker
+  hosts: agent
+  become: true
+  gather_facts: false
+  vars:
+    hermes_public_url: "https://{{ hostvars[groups['server'][0]].tailscale_dns_name }}/hermes"
+  tasks:
+    - name: Obtain the worker's cluster bridge address
+      ansible.builtin.command: ip -4 -o address show dev cni0
+      register: hermes_bridge
+      changed_when: false
+      until: hermes_bridge.rc == 0 and (hermes_bridge.stdout | regex_search('inet [0-9.]+')) is not none
+      retries: 36
+      delay: 5
+      check_mode: false
+
+    - name: Set the Hermes listener address
+      ansible.builtin.set_fact:
+        hermes_listen_address: "{{ hermes_bridge.stdout | regex_search('inet ([0-9.]+)', '\\1') | first }}"
+
+    - name: Create a persistent local Webapp password and signing secret
+      ansible.builtin.shell: |
+        umask 077
+        printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" > /etc/hermes/web.env
+      args:
+        executable: /bin/sh
+        creates: /etc/hermes/web.env
+      no_log: true
+
+    - name: Seed Hermes configuration without overwriting user changes
+      ansible.builtin.template:
+        src: ../infrastructure/hermes/templates/config.yaml.j2
+        dest: /opt/hermes/data/config.yaml
+        mode: '0640'
+        owner: '10000'
+        group: '10000'
+        force: false
+
+    - name: Check for controller-side Hermes credentials
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../.env"
+      delegate_to: localhost
+      become: false
+      register: hermes_local_env
+
+    - name: Read the optional DeepSeek key from the controller
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import pathlib, re, sys
+            for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+                match = re.match(r"\s*(?:export\s+)?DEEPSEEK_API_KEY\s*=\s*(.*)", line, re.I)
+                if match:
+                    print(match.group(1).strip().strip(chr(34) + chr(39)))
+                    break
+          - "{{ playbook_dir }}/../.env"
+      delegate_to: localhost
+      become: false
+      register: hermes_deepseek_key
+      changed_when: false
+      no_log: true
+      when: hermes_local_env.stat.exists and not ansible_check_mode
+
+    - name: Provision the DeepSeek key without replacing other settings
+      ansible.builtin.lineinfile:
+        path: /opt/hermes/data/.env
+        regexp: '^DEEPSEEK_API_KEY='
+        line: "DEEPSEEK_API_KEY={{ hermes_deepseek_key.stdout }}"
+        create: true
+        owner: '10000'
+        group: '10000'
+        mode: '0600'
+      register: hermes_deepseek_env
+      no_log: true
+      when:
+        - not ansible_check_mode
+        - hermes_deepseek_key.stdout | default('') | length > 0
+
+    - name: Create workspace writable by Hermes
+      ansible.builtin.file:
+        path: /opt/hermes/data/workspace
+        state: directory
+        owner: '10000'
+        group: '10000'
+        mode: '0700'
+
+    - name: Provide the infrastructure briefing to the workspace
+      ansible.builtin.copy:
+        src: ../AGENTS.md
+        dest: /opt/hermes/data/workspace/AGENTS.md
+        owner: '10000'
+        group: '10000'
+        mode: '0644'
+
+    - name: Install the managed infrastructure skills
+      ansible.builtin.copy:
+        src: ../infrastructure/hermes/skills/
+        dest: /opt/hermes/data/skills/
+        owner: '10000'
+        group: '10000'
+        mode: preserve
+
+    - name: Create the scheduler scripts directory
+      ansible.builtin.file:
+        path: /opt/hermes/data/scripts
+        state: directory
+        owner: '10000'
+        group: '10000'
+        mode: '0700'
+
+    - name: Install the health-check script
+      ansible.builtin.copy:
+        src: ../infrastructure/hermes/scripts/cluster-health.sh
+        dest: /opt/hermes/data/scripts/cluster-health.sh
+        owner: '10000'
+        group: '10000'
+        mode: '0755'
+
+    - name: Install the systemd unit
+      ansible.builtin.template:
+        src: ../infrastructure/hermes/templates/hermes.service.j2
+        dest: /etc/systemd/system/hermes.service
+        mode: '0644'
+      register: hermes_unit
+
+    - name: Start Hermes
+      ansible.builtin.systemd:
+        name: hermes
+        daemon_reload: "{{ hermes_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if hermes_unit.changed or (hermes_build_result.changed | default(false)) or (hermes_deepseek_env.changed | default(false)) else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Wait for the Hermes container CLI to become available
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, config, get, model.default]
+      register: hermes_cli_ready
+      changed_when: false
+      until: hermes_cli_ready.rc == 0
+      retries: 18
+      delay: 5
+      when: not ansible_check_mode
+
+    - name: Read the current Hermes settings
+      ansible.builtin.slurp:
+        src: /opt/hermes/data/config.yaml
+      register: hermes_current_config_file
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Reconcile the managed Hermes settings
+      vars:
+        current: "{{ hermes_current_config_file.content | b64decode | from_yaml }}"
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, config, set, '{{ item.key }}', '{{ item.value }}']
+      loop:
+        - {key: model.provider, value: deepseek, current: "{{ (current.model | default({})).provider | default('') }}"}
+        - {key: model.default, value: deepseek-flash, current: "{{ (current.model | default({})).default | default('') }}"}
+        - {key: webapp.host, value: "{{ hermes_listen_address }}", current: "{{ (current.webapp | default({})).host | default('') }}"}
+        - {key: webapp.public_url, value: "{{ hermes_public_url }}", current: "{{ (current.webapp | default({})).public_url | default('') }}"}
+        - {key: webapp.enabled, value: 'true', current: "{{ (current.webapp | default({})).enabled | default(false) | string | lower }}"}
+      register: hermes_managed_settings
+      when:
+        - not ansible_check_mode
+        - item.current | string != item.value | string
+
+    - name: Reload Hermes after changing managed settings
+      ansible.builtin.systemd:
+        name: hermes
+        state: restarted
+      when:
+        - not ansible_check_mode
+        - hermes_managed_settings.changed | default(false)
+
+    - name: Wait for the private Webapp listener
+      ansible.builtin.wait_for:
+        host: "{{ hermes_listen_address }}"
+        port: 9120
+        timeout: 180
+      when: not ansible_check_mode
+
+    - name: Wait for the local Webapp login to respond
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9120/login
+        status_code: 200
+        timeout: 5
+      register: hermes_webapp_ready
+      until: hermes_webapp_ready.status | default(0) == 200
+      retries: 36
+      delay: 5
+      when: not ansible_check_mode
+
+    - name: List existing Hermes scheduled jobs
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, cron, list, --all]
+      register: hermes_cron_jobs
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Create the scheduled cluster health check
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, cron, create, '*/15 * * * *', --name, cluster-health-check, --timezone, Europe/Berlin, --script, cluster-health.sh, --no-agent, --deliver, local]
+      when:
+        - not ansible_check_mode
+        - "'cluster-health-check' not in hermes_cron_jobs.stdout"
+
+    - name: Create the daily infrastructure summary
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, cron, create, '0 8 * * *', 'Read /opt/data/health/cluster-health.txt, inspect the current cluster and Argo CD status, and write a concise daily summary to /opt/data/health/daily-summary.md. Report unhealthy resources accurately.', --name, cluster-daily-summary, --timezone, Europe/Berlin, --deliver, local]
+      when:
+        - not ansible_check_mode
+        - "'cluster-daily-summary' not in hermes_cron_jobs.stdout"
+
+    - name: Create the weekly dependency review
+      ansible.builtin.command:
+        argv: [podman, exec, --user, '10000', hermes, hermes, cron, create, '0 9 * * 1', 'Review currently deployed container images and application dependencies against available releases. Write findings to /opt/data/health/weekly-dependency-review.md and distinguish verified updates from uncertain ones.', --name, cluster-weekly-review, --timezone, Europe/Berlin, --deliver, local]
+      when:
+        - not ansible_check_mode
+        - "'cluster-weekly-review' not in hermes_cron_jobs.stdout"
+
+- name: Configure the Hermes Gateway route
+  hosts: localhost
+  gather_facts: false
+  vars:
+    hermes_listen_address: "{{ hostvars[groups['agent'][0]].hermes_listen_address }}"
+    hermes_gateway_manifest: "{{ lookup('ansible.builtin.template', '../infrastructure/hermes/templates/gateway.yaml.j2') }}"
+  tasks:
+    - name: Check the Hermes Gateway resources for changes
+      ansible.builtin.command:
+        argv: [kubectl, --context, contabo-k3s, diff, -f, '-']
+        stdin: "{{ hermes_gateway_manifest }}"
+      register: hermes_gateway_diff
+      changed_when: false
+      failed_when: hermes_gateway_diff.rc not in [0, 1]
+      when: not ansible_check_mode
+
+    - name: Apply the Hermes namespace, Service, EndpointSlice and HTTPRoute
+      ansible.builtin.command:
+        argv: [kubectl, --context, contabo-k3s, apply, -f, '-']
+        stdin: "{{ hermes_gateway_manifest }}"
+      when:
+        - not ansible_check_mode
+        - hermes_gateway_diff.rc == 1

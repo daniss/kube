@@ -15,6 +15,17 @@
           - addresses | ansible.utils.ipv4('address') | unique | length == 2
         fail_msg: Set one server and one worker with distinct public IPv4 addresses in inventories/cluster/hosts.yml.
 
+- name: Prepare the controller kubeconfig directory
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the kubeconfig directory used by the upstream collection
+      ansible.builtin.file:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube"
+        state: directory
+        mode: '0700'
+
 - name: Provide a placeholder for upstream K3s check mode
   hosts: k3s_cluster
   gather_facts: false
@@ -33,5 +44,20 @@
 - name: Bootstrap Argo CD
   ansible.builtin.import_playbook: argocd.yml
 
+- name: Restore private image-pull access
+  ansible.builtin.import_playbook: private-registry.yml
+
 - name: Install Tailscale
   ansible.builtin.import_playbook: tailscale.yml
+
+- name: Prepare Hermes
+  ansible.builtin.import_playbook: hermes-prepare.yml
+  when: not ansible_check_mode
+
+- name: Start Hermes and configure its route
+  ansible.builtin.import_playbook: hermes-runtime.yml
+  when: not ansible_check_mode
+
+- name: Configure Hermes administration access
+  ansible.builtin.import_playbook: hermes-access.yml
+  when: not ansible_check_mode

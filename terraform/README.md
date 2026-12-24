@@ -7,9 +7,13 @@ Contabo provides the default inbound drop rule. Terraform defines the allowed tr
 | Destination | Protocol and port | Source |
 | --- | --- | --- |
 | Both VPSs | TCP 22 | Administrator CIDR |
-| Control plane | TCP 6443 | Administrator CIDR and worker IPv4 |
+| Control plane | TCP 6443 | Worker IPv4 |
 | Both VPSs | UDP 51820 and TCP 10250 | Other VPS IPv4 |
-| Both VPSs | TCP 80 and 443 | Any IPv4 and IPv6 |
+
+Web applications and the administrator API use Tailscale. The restricted public
+SSH rule remains as a recovery path. Test Tailscale access before changing any
+firewall rules. Terraform represents the desired rules but is not applied by
+Ansible; import and review the existing firewalls before applying Terraform.
 
 Outbound traffic is unrestricted by the Contabo firewall. The rules apply to public traffic. See the [Contabo firewall documentation](https://docs.contabo.com/docs/network-services/firewall/).
 

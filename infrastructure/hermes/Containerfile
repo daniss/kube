@@ -1,0 +1,14 @@
+# Official v1.0.6 multi-platform image, pinned by Docker Hub manifest digest.
+FROM docker.io/nousresearch/hermes-agent@sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openssh-client git gh curl ca-certificates jq make rsync \
+    postgresql-client default-mysql-client redis-tools sqlite3 \
+    dnsutils iproute2 build-essential python3-venv golang-go podman buildah skopeo yq \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/hermes-admin && \
+    /opt/hermes-admin/bin/pip install --no-cache-dir \
+      ansible==15.1.0 ansible-navigator==26.11.1 ansible-lint==26.11.1 netaddr==1.3.0 kubernetes==37.0.3 pytest==9.2.0 playwright==1.66.0
+ENV PATH="/opt/hermes-admin/bin:${PATH}"
+
+RUN npm install --prefix /opt/hermes-admin/node pnpm@12.29.0

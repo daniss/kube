@@ -7,3 +7,10 @@ api_endpoint: "{{ hostvars[groups['server'][0]].ansible_host }}"
 
 # Restrict inbound traffic in Contabo before deploying (see README).
 manage_firewall: false
+
+# Namespaces whose applications pull from private GHCR repositories.
+# Add a namespace here when another GitOps app needs the shared pull Secret.
+gitops_registry_namespaces:
+  - test-app
+  - bonjour
+  - tidal

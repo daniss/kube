@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Run Buildah on the worker where Hermes's workspace is also mounted."""
+import os
+import shlex
+import sys
+
+container_root = '/opt/data'
+host_root = '/opt/hermes/data'
+cwd = os.path.realpath(os.getcwd())
+if cwd != container_root and not cwd.startswith(container_root + '/'):
+    print('Buildah needs a working directory under /opt/data so the worker can access it.', file=sys.stderr)
+    raise SystemExit(2)
+
+host_cwd = host_root + cwd[len(container_root):]
+args = [arg.replace(container_root + '/', host_root + '/') for arg in sys.argv[1:]]
+command = 'cd ' + shlex.quote(host_cwd) + ' && exec ' + shlex.join(['/usr/bin/buildah', *args])
+os.execvp('ssh', ['ssh', '-o', 'BatchMode=yes', '-i', '/opt/data/.ssh/id_ed25519', 'root@{{ tailscale_ip }}', command])
