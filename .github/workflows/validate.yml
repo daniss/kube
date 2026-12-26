@@ -1,0 +1,121 @@
+name: Validate reusable cluster
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'refactor/**'
+permissions:
+  contents: read
+concurrency:
+  group: platform-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - run: make setup && make verify && make smoke-local
+      - name: Validate three-node topology without contacting hosts
+        run: |
+          cat > inventories/cluster/hosts-ci.yml <<'INVENTORY'
+          k3s_cluster:
+            vars: {cluster_context: k3d-ci-platform}
+            children:
+              server:
+                hosts:
+                  control-1: {ansible_host: 10.1.0.1, tailscale_ip: 100.64.0.1}
+              agent:
+                hosts:
+                  worker-1: {ansible_host: 10.1.0.2, tailscale_ip: 100.64.0.2}
+                  worker-2: {ansible_host: 10.1.0.3, tailscale_ip: 100.64.0.3}
+          INVENTORY
+          make check INVENTORY=inventories/cluster/hosts-ci.yml
+          .venv/bin/ansible-playbook -i inventories/cluster/hosts-ci.yml playbooks/preflight.yml
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: 1.14.9
+          terraform_wrapper: false
+      - name: Validate firewall schema offline (no account credentials)
+        working-directory: terraform
+        run: |
+          terraform fmt -check
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+  disposable-cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - run: make setup
+      - name: Install pinned k3d
+        run: |
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o "$RUNNER_TEMP/k3d"
+          echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  $RUNNER_TEMP/k3d" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/k3d"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Create isolated K3s cluster with the platform Gateway configuration
+        run: |
+          export KUBECONFIG="$RUNNER_TEMP/ci-platform.yaml"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          sudo modprobe wireguard
+          k3d cluster create ci-platform --image rancher/k3s:v1.37.3-k3s1 --servers 1 --agents 1 \
+            --k3s-arg '--flannel-backend=wireguard-native@server:0' \
+            --k3s-arg '--secrets-encryption@server:0' \
+            --k3s-arg '--node-taint=node-role.kubernetes.io/control-plane=true:PreferNoSchedule@server:0' \
+            --volume "$PWD/manifests/traefik-config.yaml:/var/lib/rancher/k3s/server/manifests/traefik-config.yaml@server:0" \
+            --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 5m
+          k3d kubeconfig get ci-platform > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          kubectl wait --for=condition=Ready nodes --all --timeout=5m
+          test "$(kubectl get nodes -o name | wc -l)" -eq 2
+          kubectl -n kube-system rollout status daemonset/traefik --timeout=5m
+      - name: Install Argo CD through the actual Makefile entry point twice
+        run: |
+          cat > inventories/cluster/hosts-ci.yml <<'INVENTORY'
+          k3s_cluster:
+            vars: {cluster_context: k3d-ci-platform}
+            children:
+              server:
+                hosts:
+                  control-1: {ansible_host: 10.1.0.1, tailscale_ip: 100.64.0.1}
+              agent:
+                hosts:
+                  worker-1: {ansible_host: 10.1.0.2, tailscale_ip: 100.64.0.2}
+          INVENTORY
+          make bootstrap INVENTORY=inventories/cluster/hosts-ci.yml
+          kubectl -n argocd rollout status deployment/argocd-server --timeout=5m
+          uid="$(kubectl -n argocd get deployment argocd-server -o jsonpath='{.metadata.uid}')"
+          make bootstrap INVENTORY=inventories/cluster/hosts-ci.yml
+          test "$(kubectl -n argocd get deployment argocd-server -o jsonpath='{.metadata.uid}')" = "$uid"
+          test -z "$(kubectl -n argocd get applications,applicationsets -o name)"
+          kubectl -n kube-system get gateway traefik-gateway
+          kubectl -n argocd get httproute argocd
+      - name: Add an isolated worker and verify the shared Gateway
+        run: |
+          k3d node create ci-extra --cluster ci-platform --role agent --wait --timeout 5m
+          test "$(kubectl get nodes -o name | wc -l)" -eq 3
+          kubectl wait --for=condition=Ready nodes --all --timeout=5m
+          kubectl -n kube-system rollout status daemonset/traefik --timeout=5m
+          test "$(kubectl -n kube-system get ds traefik -o jsonpath='{.status.numberReady}')" -eq 3
+          make observe CONTEXT=k3d-ci-platform
+      - name: Collect diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get nodes -o wide || true
+          kubectl get pods -A || true
+          kubectl -n kube-system get gateway || true
+      - name: Remove disposable CI cluster
+        if: always()
+        run: k3d cluster delete ci-platform || true
