@@ -1,9 +1,12 @@
 PYTHON ?= python3
 VENV := $(CURDIR)/.venv
 export PATH := $(VENV)/bin:$(PATH)
+INVENTORY ?= inventories/cluster/hosts.yml
+ENROLL_LIMIT ?= k3s_cluster
+EXAMPLE := inventories/cluster/hosts.example.yml
+ANSIBLE := ansible-playbook -i "$(INVENTORY)"
 
-.PHONY: setup verify inventory ping deploy bootstrap check tailscale hermes-prepare hermes
-
+.PHONY: setup verify inventory ping preflight enroll deploy bootstrap tailscale check observe smoke-local
 setup:
 	$(PYTHON) -m venv $(VENV)
 	$(VENV)/bin/python -m pip install -r requirements.txt
@@ -12,38 +15,45 @@ setup:
 verify:
 	ansible --version
 	ansible-navigator --version
-	ansible-playbook -i inventories/local.yml --syntax-check playbooks/smoke.yml
-	ansible-playbook -i inventories/local.yml playbooks/smoke.yml
-	ansible-playbook --syntax-check playbooks/site.yml
+	ansible-playbook -i "$(EXAMPLE)" --syntax-check playbooks/site.yml
+	ansible-playbook -i "$(EXAMPLE)" --syntax-check playbooks/tailscale-enroll.yml
 	$(VENV)/bin/python -m unittest discover -s tests -v
 
+smoke-local:
+	ansible-playbook -i inventories/local.yml playbooks/smoke.yml
+
 inventory:
-	ansible-inventory --graph
+	ansible-inventory -i "$(INVENTORY)" --graph
 
-ping:
-	ansible k3s_cluster -m ansible.builtin.ping
+ping: preflight
+	ansible -i "$(INVENTORY)" k3s_cluster -m ansible.builtin.ping
 
-deploy:
-	ansible-navigator run playbooks/site.yml
+preflight:
+	test -f "$(INVENTORY)"
+	$(VENV)/bin/python scripts/validate_inventory.py "$(INVENTORY)"
 
-bootstrap:
-	ansible-playbook playbooks/argocd.yml
+# First login uses explicitly restricted SSH, not the as-yet-unassigned tailnet IP.
+enroll:
+	test -f "$(INVENTORY)"
+	$(VENV)/bin/python scripts/validate_inventory.py "$(INVENTORY)" --enrollment-only
+	$(ANSIBLE) playbooks/tailscale-enroll.yml --limit "localhost,$(ENROLL_LIMIT)" -e enrollment_only=true -e tailscale_ssh_enabled=false
 
-tailscale:
-	ansible-playbook playbooks/tailscale.yml
+deploy: preflight
+	$(ANSIBLE) playbooks/site.yml
 
-check:
-	ansible-playbook playbooks/site.yml --check
+bootstrap: preflight
+	$(ANSIBLE) playbooks/argocd.yml
 
-hermes-prepare:
-	ansible-playbook playbooks/hermes-prepare.yml
+tailscale: preflight
+	$(ANSIBLE) playbooks/tailscale.yml
 
-hermes:
-	ansible-playbook playbooks/hermes.yml
+# Offline validation only (upstream check mode is unsafe/incomplete on fresh hosts).
+check: preflight
+	$(ANSIBLE) --syntax-check playbooks/site.yml
 
-.PHONY: new-app plan-app check-app verify-app
-new-app plan-app check-app verify-app: export name := $(value name)
-new-app plan-app check-app verify-app: export port := $(value port)
-new-app plan-app check-app verify-app: export path := $(value path)
-new-app plan-app check-app verify-app:
-	$(VENV)/bin/python scripts/new_app.py $@
+# Read-only live validation; explicit context mandatory.
+observe:
+	test -n "$(CONTEXT)"
+	kubectl --context "$(CONTEXT)" get nodes -o wide
+	kubectl --context "$(CONTEXT)" get gateway -n kube-system traefik-gateway
+	kubectl --context "$(CONTEXT)" get deployment,statefulset -n argocd

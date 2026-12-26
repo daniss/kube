@@ -1,9 +1,0 @@
----
-- name: Prepare Hermes
-  ansible.builtin.import_playbook: hermes-prepare.yml
-
-- name: Start Hermes and configure its route
-  ansible.builtin.import_playbook: hermes-runtime.yml
-
-- name: Configure Hermes administration access
-  ansible.builtin.import_playbook: hermes-access.yml

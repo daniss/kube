@@ -1,5 +1,0 @@
-#!/bin/sh
-# Schedule the restart on the worker, outside the container being restarted.
-set -eu
-exec ssh -o BatchMode=yes -i /opt/data/.ssh/id_ed25519 root@{{ tailscale_ip }} \
-  'systemd-run --on-active=10s --unit="hermes-restart-$(date +%s)" /usr/local/sbin/hermes-restart-worker'

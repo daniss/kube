@@ -1,0 +1,17 @@
+---
+# Documentation-only addresses. Copy to hosts.yml and replace every address.
+k3s_cluster:
+  vars:
+    cluster_context: example-k3s
+  children:
+    server:
+      hosts:
+        control-1:
+          ansible_host: 192.0.2.10
+          tailscale_ip: 100.64.0.10
+    agent:
+      hosts:
+        worker-1:
+          ansible_host: 192.0.2.11
+          tailscale_ip: 100.64.0.11
+        # Add workers here. A second control plane is not supported by this profile.

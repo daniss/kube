@@ -1,0 +1,48 @@
+---
+- name: Validate the requested topology before connecting to any host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require exactly one server and at least one worker
+      ansible.builtin.assert:
+        that:
+          - groups.get('server', []) | length == 1
+          - groups.get('agent', []) | length >= 1
+          - groups.get('k3s_cluster', []) | length == (groups.get('server', []) | length + groups.get('agent', []) | length)
+          - groups['server'] | intersect(groups['agent']) | length == 0
+        fail_msg: This profile supports one SQLite control plane and one or more workers.
+    - name: Validate node addresses and context
+      vars:
+        nodes: "{{ groups['k3s_cluster'] }}"
+        addresses: "{{ nodes | map('extract', hostvars, 'ansible_host') | list }}"
+        private_addresses: "{{ nodes | map('extract', hostvars, 'tailscale_ip') | list }}"
+        contexts: "{{ nodes | map('extract', hostvars, 'cluster_context') | unique | list }}"
+      ansible.builtin.assert:
+        that:
+          - nodes | reject('match', '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$') | list | length == 0
+          - addresses | ansible.utils.ipv4('address') | list | length == nodes | length
+          - addresses | unique | length == nodes | length
+          - addresses | ansible.utils.ipaddr('192.0.2.0/24') | length == 0
+          - addresses | ansible.utils.ipaddr('198.51.100.0/24') | length == 0
+          - addresses | ansible.utils.ipaddr('203.0.113.0/24') | length == 0
+          - contexts | length == 1
+          - contexts[0] is match('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$')
+          - private_addresses | ansible.utils.ipaddr('100.64.0.0/10') | length == nodes | length
+          - private_addresses | unique | length == nodes | length
+        fail_msg: Replace example addresses, set a unique Tailscale IP for each node and one safe context name.
+      when: not (enrollment_only | default(false) | bool)
+    - name: Validate initial SSH enrollment addresses
+      vars:
+        nodes: "{{ groups['k3s_cluster'] }}"
+        addresses: "{{ nodes | map('extract', hostvars, 'ansible_host') | list }}"
+      ansible.builtin.assert:
+        that:
+          - addresses | ansible.utils.ipv4('address') | length == nodes | length
+          - addresses | unique | length == nodes | length
+          - addresses | ansible.utils.ipaddr('192.0.2.0/24') | length == 0
+          - addresses | ansible.utils.ipaddr('198.51.100.0/24') | length == 0
+          - addresses | ansible.utils.ipaddr('203.0.113.0/24') | length == 0
+        fail_msg: Supply real, distinct SSH/public node addresses before enrollment.
+      when: enrollment_only | default(false) | bool

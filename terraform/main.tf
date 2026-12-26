@@ -1,24 +1,15 @@
 locals {
-  nodes = {
-    control_plane = {
-      name        = "k3s-control-plane"
-      instance_id = var.control_plane_instance_id
-      peer_cidr   = "109.199.120.70/32"
-      api_ports   = ["6443"]
-    }
-    worker = {
-      name        = "k3s-worker"
-      instance_id = var.worker_instance_id
-      peer_cidr   = "109.199.119.188/32"
-      api_ports   = []
-    }
+  peer_cidrs = {
+    for name, node in var.nodes : name => [
+      for peer_name, peer in var.nodes : "${peer.public_ipv4}/32" if peer_name != name
+    ]
   }
 }
 
 resource "contabo_firewall" "cluster" {
-  for_each = local.nodes
+  for_each = var.nodes
 
-  name         = each.value.name
+  name         = "${var.cluster_name}-${each.key}"
   description  = "K3s firewall for ${each.key}"
   status       = "active"
   instance_ids = [each.value.instance_id]
@@ -38,9 +29,9 @@ resource "contabo_firewall" "cluster" {
       protocol   = "tcp"
       action     = "accept"
       status     = "active"
-      dest_ports = concat(["10250"], each.value.api_ports)
+      dest_ports = each.value.control_plane ? ["6443", "10250"] : ["10250"]
       src_cidr {
-        ipv4 = [each.value.peer_cidr]
+        ipv4 = local.peer_cidrs[each.key]
       }
     }
 
@@ -50,9 +41,8 @@ resource "contabo_firewall" "cluster" {
       status     = "active"
       dest_ports = ["51820"]
       src_cidr {
-        ipv4 = [each.value.peer_cidr]
+        ipv4 = local.peer_cidrs[each.key]
       }
     }
-
   }
 }
