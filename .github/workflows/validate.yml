@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - 'refactor/**'
 permissions:
   contents: read
 concurrency:
@@ -80,6 +79,11 @@ jobs:
           chmod 600 "$KUBECONFIG"
           kubectl wait --for=condition=Ready nodes --all --timeout=5m
           test "$(kubectl get nodes -o name | wc -l)" -eq 2
+          # K3s reports nodes Ready before its Helm controller finishes installing Traefik.
+          for attempt in $(seq 1 60); do
+            if kubectl -n kube-system get daemonset/traefik >/dev/null 2>&1; then break; fi
+            sleep 5
+          done
           kubectl -n kube-system rollout status daemonset/traefik --timeout=5m
       - name: Install Argo CD through the actual Makefile entry point twice
         run: |
@@ -102,6 +106,12 @@ jobs:
           test -z "$(kubectl -n argocd get applications,applicationsets -o name)"
           kubectl -n kube-system get gateway traefik-gateway
           kubectl -n argocd get httproute argocd
+          kubectl -n argocd wait --for=jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}'=True httproute/argocd --timeout=120s
+          kubectl -n kube-system port-forward svc/traefik 18080:80 > "$RUNNER_TEMP/traefik-forward.log" 2>&1 &
+          forward_pid=$!
+          trap 'kill "$forward_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 10 -fsS http://127.0.0.1:18080/ > "$RUNNER_TEMP/argocd-home.html"
+          grep -qi 'argo cd' "$RUNNER_TEMP/argocd-home.html"
       - name: Add an isolated worker and verify the shared Gateway
         run: |
           k3d node create ci-extra --cluster ci-platform --role agent --wait --timeout 5m
