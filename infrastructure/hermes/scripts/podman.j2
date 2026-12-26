@@ -1,3 +1,0 @@
-#!/bin/sh
-# Use the existing worker service through Hermes's dedicated SSH identity.
-exec /usr/bin/podman --ssh=native --identity /opt/data/.ssh/id_ed25519 --url ssh://root@{{ tailscale_ip }}/run/podman/podman.sock "$@"

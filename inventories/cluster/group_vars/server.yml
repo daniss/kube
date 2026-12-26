@@ -1,13 +1,10 @@
 ---
 k3s_server_config_mode: "0600"
-cluster_context: contabo-k3s
 user_kubectl: false
-
-# K3s applies these manifests on the server during deployment.
+# Keep upstream's temporary credential export away from other kubeconfig contexts.
+kubeconfig: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/k3s-provisioning/{{ cluster_context }}.yaml"
 extra_manifests:
   - "{{ inventory_dir }}/../../manifests/traefik-config.yaml"
-
-# Prefer the worker for applications, with spare capacity on the server.
 server_config_yaml: |
   node-name: "{{ inventory_hostname }}"
   node-external-ip: "{{ ansible_host }}"

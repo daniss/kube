@@ -1,16 +1,12 @@
 ---
-- name: Install and bootstrap Argo CD
+- name: Install and expose Argo CD
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
-    argocd_kube_context: contabo-k3s
+    argocd_kube_context: "{{ hostvars[groups['server'][0]].cluster_context }}"
     argocd_chart_version: "10.20.12"
-    argocd_gitops_repository: git@github.com:daniss/cluster-gitops.git
-    argocd_gitops_key_path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/argocd-cluster-gitops"
-    argocd_values_file: "{{ playbook_dir }}/../infrastructure/argocd/values.yaml"
-    argocd_bootstrap_file: "{{ playbook_dir }}/../infrastructure/argocd/bootstrap-app.yaml"
   tasks:
     - name: Install Argo CD chart
       kubernetes.core.helm:
@@ -22,37 +18,26 @@
         create_namespace: true
         context: "{{ argocd_kube_context }}"
         values_files:
-          - "{{ argocd_values_file }}"
+          - "{{ playbook_dir }}/../infrastructure/argocd/values.yaml"
         wait: true
         timeout: 10m
-
-    - name: Register private GitOps repository
-      no_log: true
-      kubernetes.core.k8s:
+    - name: Wait for the shared Gateway API and programmed listener
+      kubernetes.core.k8s_info:
         context: "{{ argocd_kube_context }}"
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: repo-cluster-gitops
-            namespace: argocd
-            labels:
-              argocd.argoproj.io/secret-type: repository
-          type: Opaque
-          data:
-            type: "{{ 'git' | b64encode }}"
-            url: "{{ argocd_gitops_repository | b64encode }}"
-            sshPrivateKey: "{{ lookup('ansible.builtin.file', argocd_gitops_key_path, rstrip=false) | b64encode }}"
-
+        api_version: gateway.networking.k8s.io/v1
+        kind: Gateway
+        namespace: kube-system
+        name: traefik-gateway
+      register: shared_gateway
+      until:
+        - shared_gateway.api_found | default(false)
+        - shared_gateway.resources | default([]) | length == 1
+        - shared_gateway.resources[0].status.conditions | default([]) | selectattr('type', 'equalto', 'Programmed') | selectattr('status', 'equalto', 'True') | list | length > 0
+      retries: 60
+      delay: 5
+      when: not ansible_check_mode
     - name: Expose Argo CD on the shared Gateway
       kubernetes.core.k8s:
         context: "{{ argocd_kube_context }}"
         state: present
         src: "{{ playbook_dir }}/../infrastructure/argocd/httproute.yaml"
-
-    - name: Bootstrap applications from the kube repository
-      kubernetes.core.k8s:
-        context: "{{ argocd_kube_context }}"
-        state: present
-        src: "{{ argocd_bootstrap_file }}"

@@ -2,6 +2,7 @@
 """Merge K3s credentials into one controller kubeconfig without printing them."""
 import copy
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -16,10 +17,10 @@ def merge_named(items, name, value):
     return result
 
 
-def exclusive_name(preferred, fallback, key, contexts, objects, target_exists):
+def exclusive_name(preferred, fallback, key, contexts, objects, target_exists, context_name):
     """Avoid changing a cluster or user referenced by another context."""
     referenced = {item.get('context', {}).get(key) for item in contexts
-                  if item.get('name') != 'contabo-k3s'}
+                  if item.get('name') != context_name}
     occupied = {item.get('name') for item in objects}
     if preferred not in referenced and (target_exists or preferred not in occupied):
         return preferred
@@ -39,11 +40,13 @@ def main():
     existing = yaml.safe_load(target.read_text()) if target.exists() else None
     existing = existing or {'apiVersion': 'v1', 'kind': 'Config', 'clusters': [], 'users': [], 'contexts': []}
     config = copy.deepcopy(existing)
-    context_name = 'contabo-k3s'
+    context_name = sys.argv[2]
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,62}', context_name):
+        raise SystemExit('Invalid context name')
     previous = next((item for item in config.get('contexts', []) if item.get('name') == context_name), None)
     old_context = previous.get('context', {}) if previous else {}
-    cluster_name = exclusive_name(old_context.get('cluster', context_name), 'contabo-k3s-private', 'cluster', config.get('contexts', []), config.get('clusters', []), bool(previous))
-    user_name = exclusive_name(old_context.get('user', context_name), 'contabo-k3s-private', 'user', config.get('contexts', []), config.get('users', []), bool(previous))
+    cluster_name = exclusive_name(old_context.get('cluster', context_name), context_name + '-private', 'cluster', config.get('contexts', []), config.get('clusters', []), bool(previous), context_name)
+    user_name = exclusive_name(old_context.get('user', context_name), context_name + '-private', 'user', config.get('contexts', []), config.get('users', []), bool(previous), context_name)
     source_context = source['contexts'][0]['context']
     source_cluster = next(item['cluster'] for item in source['clusters'] if item['name'] == source_context['cluster'])
     source_user = next(item['user'] for item in source['users'] if item['name'] == source_context['user'])

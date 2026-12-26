@@ -1,16 +1,8 @@
 ---
-# SSH account used on both VPSs.
 ansible_user: root
-ansible_ssh_host: "{{ tailscale_ip if tailscale_ssh_enabled | default(true) | bool else ansible_host }}"
+ansible_ssh_host: "{{ tailscale_ip if tailscale_ssh_enabled | bool else ansible_host }}"
+tailscale_ssh_enabled: true
 k3s_version: "v1.37.3+k3s1"
 api_endpoint: "{{ hostvars[groups['server'][0]].ansible_host }}"
-
-# Restrict inbound traffic in Contabo before deploying (see README).
+api_port: 6443
 manage_firewall: false
-
-# Namespaces whose applications pull from private GHCR repositories.
-# Add a namespace here when another GitOps app needs the shared pull Secret.
-gitops_registry_namespaces:
-  - test-app
-  - bonjour
-  - tidal

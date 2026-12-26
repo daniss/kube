@@ -38,3 +38,7 @@ kubeconfig.*
 !*.tfvars.example
 crash.log
 crash.*.log
+
+# Per-cluster inventory lives locally or in a private environment repository.
+inventories/cluster/hosts*.yml
+!inventories/cluster/hosts.example.yml

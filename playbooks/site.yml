@@ -1,39 +1,40 @@
 ---
-- name: Check the two Contabo addresses before connecting
-  hosts: localhost
-  gather_facts: false
+- name: Validate the private single-server inventory
+  ansible.builtin.import_playbook: preflight.yml
+
+- name: Confirm every selected node is enrolled before provisioning
+  hosts: k3s_cluster
+  become: true
+  gather_facts: true
   any_errors_fatal: true
-  tags: [always]
   tasks:
-    - name: Require two distinct IPv4 addresses
-      vars:
-        addresses: "{{ groups['k3s_cluster'] | map('extract', hostvars, 'ansible_host') | list }}"
+    - name: Confirm supported OS
       ansible.builtin.assert:
         that:
-          - groups['server'] | length == 1
-          - groups['agent'] | length == 1
-          - addresses | ansible.utils.ipv4('address') | unique | length == 2
-        fail_msg: Set one server and one worker with distinct public IPv4 addresses in inventories/cluster/hosts.yml.
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_release == 'noble'
+    - name: Read Tailscale identity
+      ansible.builtin.command: tailscale status --json
+      register: enrolled_device
+      changed_when: false
+    - name: Confirm the private network identity matches inventory
+      ansible.builtin.assert:
+        that:
+          - (enrolled_device.stdout | from_json).BackendState == 'Running'
+          - tailscale_ip in (enrolled_device.stdout | from_json).TailscaleIPs
+          - tailscale_ssh_enabled | bool
+        fail_msg: Enroll and verify private access before any K3s installation.
 
-- name: Prepare the controller kubeconfig directory
+- name: Prepare the controller's isolated upstream kubeconfig directory
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Create the kubeconfig directory used by the upstream collection
+    - name: Restrict the credential staging directory
       ansible.builtin.file:
-        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube"
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.kube/k3s-provisioning"
         state: directory
         mode: '0700'
-
-- name: Provide a placeholder for upstream K3s check mode
-  hosts: k3s_cluster
-  gather_facts: false
-  tasks:
-    - name: Avoid undefined join token when the collection skips token retrieval
-      ansible.builtin.set_fact:
-        token: ansible-check-mode-placeholder
-      when: ansible_check_mode and token is not defined
 
 - name: Deploy K3s
   ansible.builtin.import_playbook: k3s.orchestration.site
@@ -41,23 +42,8 @@
 - name: Configure private Kubernetes access
   ansible.builtin.import_playbook: private-kubeconfig.yml
 
-- name: Bootstrap Argo CD
+- name: Install Argo CD without any application repositories
   ansible.builtin.import_playbook: argocd.yml
 
-- name: Restore private image-pull access
-  ansible.builtin.import_playbook: private-registry.yml
-
-- name: Install Tailscale
+- name: Configure private HTTPS on the hosts
   ansible.builtin.import_playbook: tailscale.yml
-
-- name: Prepare Hermes
-  ansible.builtin.import_playbook: hermes-prepare.yml
-  when: not ansible_check_mode
-
-- name: Start Hermes and configure its route
-  ansible.builtin.import_playbook: hermes-runtime.yml
-  when: not ansible_check_mode
-
-- name: Configure Hermes administration access
-  ansible.builtin.import_playbook: hermes-access.yml
-  when: not ansible_check_mode
